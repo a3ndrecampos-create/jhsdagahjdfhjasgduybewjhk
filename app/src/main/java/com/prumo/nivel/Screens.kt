@@ -18,30 +18,37 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,102 +72,137 @@ import java.util.Date
 import kotlin.math.abs
 
 @Composable
-private fun Header(title: String, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        trailing()
+private fun SoundToggles(vm: LevelViewModel, s: Settings) {
+    IconToggle(
+        if (s.sound) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+        s.sound, "Som",
+    ) { vm.update { it.copy(sound = !it.sound) } }
+    IconToggle(Icons.Rounded.Vibration, s.vibrate, "Vibração") { vm.update { it.copy(vibrate = !it.vibrate) } }
+}
+
+@Composable
+private fun StandardDock(vm: LevelViewModel, locked: Boolean, zeroed: Boolean, onSave: () -> Unit) {
+    Dock {
+        DockButton(Icons.Rounded.RestartAlt, if (zeroed) "Desfazer" else "Zerar", vm::toggleZero, active = zeroed)
+        DockButton(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, if (locked) "Liberar" else "Travar", vm::toggleLock, active = locked)
+        DockButton(Icons.Rounded.Save, "Salvar", onSave, primary = true)
     }
 }
 
 @Composable
 fun LevelScreen(
-    vm: LevelViewModel, tilt: Tilt, s: Settings, locked: Boolean, zeroed: Boolean, onSave: (String) -> Unit,
+    vm: LevelViewModel, tilt: Tilt, s: Settings, locked: Boolean, zeroed: Boolean, landscape: Boolean,
+    onSave: (String) -> Unit,
 ) {
     val ex = LocalExtra.current
     val ink = MaterialTheme.colorScheme.onBackground
     val leveled = tilt.angle < 0.3f
+    var cal by remember { mutableIntStateOf(0) }
+    var calError by remember { mutableStateOf<String?>(null) }
     val round = when (s.style) {
         Style.AUTO -> tilt.mode == Mode.FLAT
         Style.BAR -> false
         Style.ROUND -> true
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Header("Nível") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(s.sound, { vm.update { it.copy(sound = !it.sound) } }, { Text("Som") })
-                FilterChip(s.vibrate, { vm.update { it.copy(vibrate = !it.vibrate) } }, { Text("Vibração") })
-            }
-        }
-        Column {
+    Frame(
+        landscape = landscape,
+        title = "Nível",
+        toggles = {
+            IconToggle(Icons.Rounded.Tune, false, "Calibrar") { calError = null; cal = 1 }
+            SoundToggles(vm, s)
+        },
+        info = {
             Reading(tilt.angle, s.unit, if (leveled) ex.ok else ink)
-            Text(
+            StatusPill(
                 when {
-                    leveled -> "Nivelado"
                     locked -> "Leitura travada"
-                    else -> "Ajuste até chegar a zero"
+                    leveled -> "Nivelado"
+                    else -> "Fora de nível"
                 },
-                color = if (leveled) ex.ok else ink.copy(alpha = 0.7f),
-                style = MaterialTheme.typography.titleMedium,
+                leveled,
             )
-        }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (round) RoundVial(tilt.bx, tilt.by, leveled) else BarVial(tilt.bx, leveled)
-        }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            Style.entries.forEachIndexed { i, st ->
-                SegmentedButton(
-                    selected = s.style == st,
-                    onClick = { vm.update { it.copy(style = st) } },
-                    shape = SegmentedButtonDefaults.itemShape(i, Style.entries.size),
-                ) { Text(st.label) }
-            }
-        }
-        ActionRow(zeroed, locked, vm::toggleZero, vm::toggleLock) { onSave(angleText(tilt.angle, s.unit)) }
+            Text(
+                if (tilt.mode == Mode.FLAT) "Deitado   X %+.1f°   Y %+.1f°".format(tilt.x, tilt.y)
+                else "De pé   Lateral %+.1f°   Parede %+.1f°".format(tilt.x, tilt.z),
+                color = ink.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            )
+            Pills(Style.entries, s.style, { it.label }, { st -> vm.update { it.copy(style = st) } })
+        },
+        dock = { StandardDock(vm, locked, zeroed) { onSave(angleText(tilt.angle, s.unit)) } },
+        main = { if (round) RoundVial(tilt.bx, tilt.by, leveled) else BarVial(tilt.bx, leveled) },
+    )
+
+    if (cal > 0) {
+        AlertDialog(
+            onDismissRequest = { cal = 0 },
+            title = { Text("Calibrar sensor") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        when (cal) {
+                            1 -> "Passo 1 de 2. Deite o celular, com a tela para cima, numa superfície firme e plana, como uma mesa. Não precisa estar perfeitamente nivelada. Mantenha parado e toque em Medir."
+                            2 -> "Passo 2 de 2. Sem tirar do lugar, gire o celular 180° (de ponta-cabeça) e toque em Medir."
+                            else -> "Pronto. O desvio do sensor foi corrigido e fica salvo no aparelho."
+                        },
+                    )
+                    calError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (cal == 1) TextButton({ vm.calReset(); cal = 0 }) { Text("Restaurar padrão de fábrica") }
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    when (cal) {
+                        1 -> vm.calFirst().also { calError = it; if (it == null) cal = 2 }
+                        2 -> vm.calSecond().also { calError = it; if (it == null) cal = 3 }
+                        else -> { cal = 0 }
+                    }
+                }) { Text(if (cal == 3) "Ok" else "Medir") }
+            },
+            dismissButton = { if (cal < 3) TextButton({ cal = 0 }) { Text("Cancelar") } },
+        )
     }
 }
 
 @Composable
 fun AngleScreen(
-    vm: LevelViewModel, tilt: Tilt, s: Settings, locked: Boolean, zeroed: Boolean, onSave: (String) -> Unit,
+    vm: LevelViewModel, tilt: Tilt, s: Settings, locked: Boolean, zeroed: Boolean, landscape: Boolean,
+    onSave: (String) -> Unit,
 ) {
     val ex = LocalExtra.current
     val ink = MaterialTheme.colorScheme.onBackground
     val target = s.target
     val onTarget = target != null && abs(tilt.angle - target) < 0.3f
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Header("Ângulo e inclinação")
-        Reading(tilt.angle, s.unit, if (onTarget) ex.ok else ink)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            AngleUnit.entries.forEachIndexed { i, u ->
-                SegmentedButton(
-                    selected = s.unit == u,
-                    onClick = { vm.update { it.copy(unit = u) } },
-                    shape = SegmentedButtonDefaults.itemShape(i, AngleUnit.entries.size),
-                ) { Text(u.label, maxLines = 1) }
+    Frame(
+        landscape = landscape,
+        title = "Ângulo",
+        toggles = { SoundToggles(vm, s) },
+        info = {
+            Reading(tilt.angle, s.unit, if (onTarget) ex.ok else ink)
+            Pills(AngleUnit.entries, s.unit, { it.label }, { u -> vm.update { it.copy(unit = u) } })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("Ângulo alvo", style = MaterialTheme.typography.titleMedium)
+                    if (target != null) {
+                        Text(
+                            if (onTarget) "No ângulo alvo" else "Faltam %.1f°".format(abs(tilt.angle - target)),
+                            color = if (onTarget) ex.ok else ink.copy(alpha = 0.65f),
+                        )
+                    }
+                }
+                Switch(target != null, { on -> vm.update { it.copy(target = if (on) 45f else null) } })
             }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) { AngleDial(tilt.bx, target, onTarget) }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                Text("Ângulo alvo", style = MaterialTheme.typography.titleMedium)
-                if (target != null) {
-                    Text(
-                        if (onTarget) "No ângulo alvo" else "Faltam %.1f°".format(abs(tilt.angle - target)),
-                        color = if (onTarget) ex.ok else ink.copy(alpha = 0.7f),
-                    )
+            if (target != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    for (d in listOf(-5f, -1f)) TextButton({ vm.update { it.copy(target = (target + d).coerceIn(0f, 90f)) } }) { Text("%.0f".format(d)) }
+                    Text("%.0f°".format(target), style = MaterialTheme.typography.headlineSmall)
+                    for (d in listOf(1f, 5f)) TextButton({ vm.update { it.copy(target = (target + d).coerceIn(0f, 90f)) } }) { Text("+%.0f".format(d)) }
                 }
             }
-            Switch(target != null, { on -> vm.update { it.copy(target = if (on) 45f else null) } })
-        }
-        if (target != null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                for (d in listOf(-5f, -1f)) TextButton({ vm.update { it.copy(target = (target + d).coerceIn(0f, 90f)) } }) { Text("%.0f".format(d)) }
-                Text("%.0f°".format(target), style = MaterialTheme.typography.headlineSmall)
-                for (d in listOf(1f, 5f)) TextButton({ vm.update { it.copy(target = (target + d).coerceIn(0f, 90f)) } }) { Text("+%.0f".format(d)) }
-            }
-        }
-        ActionRow(zeroed, locked, vm::toggleZero, vm::toggleLock) { onSave(angleText(tilt.angle, s.unit)) }
-    }
+        },
+        dock = { StandardDock(vm, locked, zeroed) { onSave(angleText(tilt.angle, s.unit)) } },
+        main = { AngleDial(tilt.bx, target, onTarget) },
+    )
 }
 
 @Composable
@@ -172,9 +215,9 @@ fun CameraScreen(tilt: Tilt) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     if (!granted) {
         Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center) {
-            Text("Nível pela câmera", style = MaterialTheme.typography.titleLarge)
+            Text("Nível pela câmera", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(
-                "Aponte para quadros, cortinas ou muros e alinhe a linha branca com a linha laranja. A câmera só é usada para mostrar a imagem.",
+                "Aponte para quadros, cortinas ou muros e alinhe a linha laranja com a linha branca. A câmera só mostra a imagem; nada é gravado.",
                 modifier = Modifier.padding(vertical = 16.dp),
             )
             Button({ launcher.launch(Manifest.permission.CAMERA) }) { Text("Permitir câmera") }
@@ -183,7 +226,8 @@ fun CameraScreen(tilt: Tilt) {
     }
     val ok = LocalExtra.current.ok
     val accent = MaterialTheme.colorScheme.primary
-    val aligned = abs(tilt.dev) < 0.5f
+    val roll = if (tilt.mode == Mode.EDGE) tilt.x else 0f
+    val aligned = abs(roll) < 0.5f
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -204,12 +248,12 @@ fun CameraScreen(tilt: Tilt) {
             val a = Offset(size.width * 0.08f, y)
             val b = Offset(size.width * 0.92f, y)
             drawLine(Color.White.copy(alpha = 0.85f), a, b, 3.dp.toPx())
-            rotate(degrees = -tilt.dev, pivot = center) {
+            rotate(degrees = roll, pivot = center) {
                 drawLine(if (aligned) ok else accent, a, b, 4.dp.toPx())
             }
         }
         Text(
-            "%.1f°".format(tilt.dev),
+            "%+.1f°".format(roll),
             color = Color.White,
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.align(Alignment.TopStart).padding(24.dp),
@@ -218,7 +262,7 @@ fun CameraScreen(tilt: Tilt) {
 }
 
 @Composable
-fun RulerScreen(vm: LevelViewModel, s: Settings) {
+fun RulerScreen(vm: LevelViewModel, s: Settings, landscape: Boolean) {
     val dm = LocalContext.current.resources.displayMetrics
     val measurer = rememberTextMeasurer()
     val ink = MaterialTheme.colorScheme.onBackground
@@ -226,44 +270,56 @@ fun RulerScreen(vm: LevelViewModel, s: Settings) {
     val pxPerMm = dm.ydpi / 25.4f * s.calib
     val pxPerIn = dm.ydpi * s.calib
     val label = TextStyle(color = ink, fontSize = 14.sp)
-    Row(Modifier.fillMaxSize()) {
-        Canvas(Modifier.width(120.dp).fillMaxHeight()) {
+
+    val ruler: @Composable (Modifier) -> Unit = { mod ->
+        Canvas(mod) {
+            val along = if (landscape) size.width else size.height
+            fun pt(pos: Float, across: Float) = if (landscape) Offset(pos, across) else Offset(across, pos)
+            fun tick(pos: Float, len: Float, strong: Boolean, text: String?) {
+                drawLine(ink, pt(pos, 0f), pt(pos, len), if (strong) 2.dp.toPx() else 1.dp.toPx())
+                if (text != null) {
+                    val at = if (landscape) pt(pos + 4.dp.toPx(), len + 2.dp.toPx()) else pt(pos - 10.dp.toPx(), len + 6.dp.toPx())
+                    drawText(measurer, text, at, label)
+                }
+            }
             if (!s.inch) {
-                for (mm in 0..(size.height / pxPerMm).toInt()) {
-                    val y = mm * pxPerMm
+                for (mm in 0..(along / pxPerMm).toInt()) {
                     val len = when { mm % 10 == 0 -> 44.dp.toPx(); mm % 5 == 0 -> 30.dp.toPx(); else -> 18.dp.toPx() }
-                    drawLine(ink, Offset(0f, y), Offset(len, y), if (mm % 10 == 0) 2.dp.toPx() else 1.dp.toPx())
-                    if (mm % 10 == 0 && mm > 0) drawText(measurer, "${mm / 10}", Offset(len + 6.dp.toPx(), y - 10.dp.toPx()), label)
+                    tick(mm * pxPerMm, len, mm % 10 == 0, if (mm % 10 == 0 && mm > 0) "${mm / 10}" else null)
                 }
                 val card = 85.6f * pxPerMm
-                drawLine(accent, Offset(0f, card), Offset(size.width, card), 3.dp.toPx())
+                drawLine(accent, pt(card, 0f), pt(card, 64.dp.toPx()), 3.dp.toPx())
             } else {
-                for (i in 0..(size.height / (pxPerIn / 16f)).toInt()) {
-                    val y = i * pxPerIn / 16f
+                val step = pxPerIn / 16f
+                for (i in 0..(along / step).toInt()) {
                     val len = when { i % 16 == 0 -> 44.dp.toPx(); i % 8 == 0 -> 36.dp.toPx(); i % 4 == 0 -> 28.dp.toPx(); i % 2 == 0 -> 22.dp.toPx(); else -> 14.dp.toPx() }
-                    drawLine(ink, Offset(0f, y), Offset(len, y), if (i % 16 == 0) 2.dp.toPx() else 1.dp.toPx())
-                    if (i % 16 == 0 && i > 0) drawText(measurer, "${i / 16}", Offset(len + 6.dp.toPx(), y - 10.dp.toPx()), label)
+                    tick(i * step, len, i % 16 == 0, if (i % 16 == 0 && i > 0) "${i / 16}" else null)
                 }
             }
         }
-        Column(Modifier.fillMaxSize().padding(end = 24.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Header("Régua")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("cm", "pol").forEachIndexed { i, t ->
-                    SegmentedButton(
-                        selected = (i == 1) == s.inch,
-                        onClick = { vm.update { it.copy(inch = i == 1) } },
-                        shape = SegmentedButtonDefaults.itemShape(i, 2),
-                    ) { Text(t) }
-                }
-            }
-            if (!s.inch) {
-                Text("Para calibrar, encoste um cartão de banco (8,56 cm) na régua e ajuste até a borda tocar a linha laranja.")
-            } else {
-                Text("Ajuste a calibração se as medidas não baterem com uma régua real.")
-            }
+    }
+    val controls: @Composable (Modifier) -> Unit = { mod ->
+        Column(mod, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Régua", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Pills(listOf(false, true), s.inch, { if (it) "pol" else "cm" }, { v -> vm.update { it.copy(inch = v) } })
+            Text(
+                if (!s.inch) "Para calibrar, encoste um cartão de banco (8,56 cm) no início da régua e ajuste até a borda tocar a marca laranja."
+                else "Se as medidas não baterem com uma régua real, ajuste a calibração.",
+                color = ink.copy(alpha = 0.75f),
+            )
             Slider(s.calib, { v -> vm.update { it.copy(calib = v) } }, valueRange = 0.85f..1.15f)
-            Text("Calibração: %.0f%%".format(s.calib * 100), style = MaterialTheme.typography.labelLarge)
+            Text("Calibração %.0f%%".format(s.calib * 100), style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    if (landscape) {
+        Column(Modifier.fillMaxSize()) {
+            ruler(Modifier.fillMaxWidth().height(110.dp))
+            controls(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp))
+        }
+    } else {
+        Row(Modifier.fillMaxSize()) {
+            ruler(Modifier.width(120.dp).fillMaxHeight())
+            controls(Modifier.fillMaxSize().padding(end = 24.dp, top = 12.dp, bottom = 12.dp))
         }
     }
 }
@@ -272,10 +328,10 @@ fun RulerScreen(vm: LevelViewModel, s: Settings) {
 fun HistoryScreen(vm: LevelViewModel, entries: List<Entry>) {
     val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp)) {
-        Header("Histórico")
+        TitleRow("Histórico")
         if (entries.isEmpty()) {
             Text(
-                "Nenhuma medida salva. Na aba Nível ou Ângulo, toque em Salvar para guardar uma leitura.",
+                "Nenhuma medida salva. Nas abas Nível ou Ângulo, toque em Salvar para guardar uma leitura.",
                 modifier = Modifier.padding(top = 24.dp),
             )
         } else {
@@ -283,11 +339,11 @@ fun HistoryScreen(vm: LevelViewModel, entries: List<Entry>) {
                 items(entries, key = { it.id }) { e ->
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        overlineContent = { Text(e.value, style = MaterialTheme.typography.titleLarge) },
                         headlineContent = { Text(e.name) },
                         supportingContent = {
                             Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(e.time)))
                         },
-                        overlineContent = { Text(e.value, style = MaterialTheme.typography.titleLarge) },
                         trailingContent = {
                             Row {
                                 IconButton({ share(ctx, "${e.name}: ${e.value}") }) { Icon(Icons.Rounded.Share, "Compartilhar") }

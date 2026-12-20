@@ -2,9 +2,7 @@ package com.prumo.nivel
 
 import kotlin.math.abs
 import kotlin.math.asin
-import kotlin.math.atan2
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.math.tan
 
@@ -15,17 +13,24 @@ enum class Mode { FLAT, EDGE }
 enum class Style(val label: String) { AUTO("Auto"), BAR("Barra"), ROUND("Superfície") }
 enum class AngleUnit(val label: String) { DEG("°"), PCT("%"), MMM("mm/m"), ROOF("x:12") }
 
-/** Inclinação em graus. FLAT = celular deitado; EDGE = celular de pé / apoiado na lateral. */
+/**
+ * Inclinação em graus, já nos eixos da TELA (x = direita, y = topo da tela, z = para fora da tela).
+ * FLAT: celular deitado (x, y mostram para onde a bolha corre).
+ * EDGE: celular de pé ou apoiado na lateral (x = giro lateral; z = quanto a superfície "deita" da vertical).
+ */
 data class Tilt(
     val x: Float = 0f,
     val y: Float = 0f,
-    val dev: Float = 0f,
+    val z: Float = 0f,
     val mode: Mode = Mode.FLAT,
 ) {
-    val bx: Float get() = if (mode == Mode.FLAT) x else dev
-    val by: Float get() = if (mode == Mode.FLAT) y else 0f
-    val angle: Float get() = if (mode == Mode.FLAT) hypot(x, y) else abs(dev)
+    val bx: Float get() = x
+    val by: Float get() = if (mode == Mode.FLAT) y else z
+    val angle: Float get() = if (mode == Mode.FLAT) hypot(x, y) else abs(x)
 }
+
+/** Posição de "zero" separada por modo (deitado / de pé). */
+data class Zero(val fx: Float = 0f, val fy: Float = 0f, val ex: Float = 0f, val ez: Float = 0f)
 
 data class Settings(
     val style: Style = Style.AUTO,
@@ -39,18 +44,27 @@ data class Settings(
 
 data class Entry(val id: Long, val name: String, val value: String, val time: Long)
 
-fun computeTilt(g: FloatArray): Tilt {
-    val ax = g[0]
-    val ay = g[1]
-    val az = g[2]
-    val n = sqrt(ax * ax + ay * ay + az * az).coerceAtLeast(0.001f)
-    val flat = abs(az) / n > 0.75f
-    val phi = atan2(ax, ay) * RAD2DEG
-    val dev = phi - 90f * (phi / 90f).roundToInt()
+/**
+ * g = aceleração nos eixos do aparelho; rotation = Surface.ROTATION_* da tela.
+ * Converte para os eixos da tela, assim tudo funciona em retrato, paisagem e invertido.
+ */
+fun computeTilt(g: FloatArray, rotation: Int, prev: Mode): Tilt {
+    val sx: Float
+    val sy: Float
+    when (rotation) {
+        android.view.Surface.ROTATION_90 -> { sx = -g[1]; sy = g[0] }
+        android.view.Surface.ROTATION_180 -> { sx = -g[0]; sy = -g[1] }
+        android.view.Surface.ROTATION_270 -> { sx = g[1]; sy = -g[0] }
+        else -> { sx = g[0]; sy = g[1] }
+    }
+    val sz = g[2]
+    val n = sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(0.001f)
+    val ratio = abs(sz) / n
+    val flat = if (prev == Mode.FLAT) ratio > 0.65f else ratio > 0.8f
     return Tilt(
-        x = asin((ax / n).coerceIn(-1f, 1f)) * RAD2DEG,
-        y = asin((ay / n).coerceIn(-1f, 1f)) * RAD2DEG,
-        dev = dev,
+        x = asin((sx / n).coerceIn(-1f, 1f)) * RAD2DEG,
+        y = asin((sy / n).coerceIn(-1f, 1f)) * RAD2DEG,
+        z = asin((sz / n).coerceIn(-1f, 1f)) * RAD2DEG,
         mode = if (flat) Mode.FLAT else Mode.EDGE,
     )
 }

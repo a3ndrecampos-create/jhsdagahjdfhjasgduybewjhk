@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlinx.coroutines.flow.stateIn
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,29 +20,82 @@ class LevelViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("prumo", Context.MODE_PRIVATE)
     private var raw = Tilt()
     private var last = Tilt()
+    private var mode = Mode.FLAT
+    private var lastRot = 0
 
-    val offset = MutableStateFlow(Triple(0f, 0f, 0f))
+    /** A tela informa a rotação atual (0, 90, 180, 270) por aqui. */
+    var rotationProvider: () -> Int = { 0 }
+
+    // Desvio de fábrica do acelerômetro (frações de g, eixos do aparelho).
+    val calibration = MutableStateFlow(prefs.getFloat("cal_x", 0f) to prefs.getFloat("cal_y", 0f))
+    private var rawX = 0f
+    private var rawY = 0f
+    private var rawZ = 1f
+    private var cal1: Pair<Float, Float>? = null
+
+    val zero = MutableStateFlow(Zero())
     val locked = MutableStateFlow(false)
     val settings = MutableStateFlow(loadSettings())
     val history = MutableStateFlow(loadHistory())
 
     val tilt: StateFlow<Tilt> = combine(
-        gravityFlow(app).map { computeTilt(it) }.onEach { raw = it },
-        offset,
+        gravityFlow(app).map { g ->
+            val rot = rotationProvider()
+            if (rot != lastRot) {
+                lastRot = rot
+                zero.value = Zero()
+            }
+            val n = sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).coerceAtLeast(0.001f)
+            rawX = g[0] / n
+            rawY = g[1] / n
+            rawZ = g[2] / n
+            val (cx, cy) = calibration.value
+            val corrected = floatArrayOf(g[0] - cx * n, g[1] - cy * n, g[2])
+            computeTilt(corrected, rot, mode).also { mode = it.mode; raw = it }
+        },
+        zero,
         locked,
-    ) { t, o, lock ->
+    ) { t, z, lock ->
         if (lock) last
-        else Tilt(t.x - o.first, t.y - o.second, t.dev - o.third, t.mode).also { last = it }
+        else (
+            if (t.mode == Mode.FLAT) t.copy(x = t.x - z.fx, y = t.y - z.fy)
+            else t.copy(x = t.x - z.ex, z = t.z - z.ez)
+            ).also { last = it }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Tilt())
+
+    /** Passo 1: celular deitado em superfície plana. Devolve mensagem de erro ou null. */
+    fun calFirst(): String? {
+        if (abs(rawZ) < 0.97f) return "Deixe o celular deitado, com a tela para cima, em uma superfície plana."
+        cal1 = rawX to rawY
+        return null
+    }
+
+    /** Passo 2: mesmo lugar, girado 180° no plano. A média das duas leituras é o desvio do sensor. */
+    fun calSecond(): String? {
+        val c1 = cal1 ?: return "Refaça a primeira medida."
+        if (abs(rawZ) < 0.97f) return "Deixe o celular deitado, com a tela para cima, em uma superfície plana."
+        val b = ((c1.first + rawX) / 2f) to ((c1.second + rawY) / 2f)
+        calibration.value = b
+        prefs.edit().putFloat("cal_x", b.first).putFloat("cal_y", b.second).apply()
+        zero.value = Zero()
+        cal1 = null
+        return null
+    }
+
+    fun calReset() {
+        calibration.value = 0f to 0f
+        prefs.edit().putFloat("cal_x", 0f).putFloat("cal_y", 0f).apply()
+        zero.value = Zero()
+    }
 
     fun toggleLock() { locked.value = !locked.value }
 
     fun toggleZero() {
-        val o = offset.value
-        offset.value = when {
-            o != Triple(0f, 0f, 0f) -> Triple(0f, 0f, 0f)
-            raw.mode == Mode.FLAT -> Triple(raw.x, raw.y, o.third)
-            else -> Triple(o.first, o.second, raw.dev)
+        val z = zero.value
+        zero.value = if (raw.mode == Mode.FLAT) {
+            if (z.fx != 0f || z.fy != 0f) z.copy(fx = 0f, fy = 0f) else z.copy(fx = raw.x, fy = raw.y)
+        } else {
+            if (z.ex != 0f || z.ez != 0f) z.copy(ex = 0f, ez = 0f) else z.copy(ex = raw.x, ez = raw.z)
         }
     }
 
