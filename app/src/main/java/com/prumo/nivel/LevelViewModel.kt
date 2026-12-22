@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlin.math.abs
+import kotlin.math.max
+import kotlinx.coroutines.delay
 import kotlin.math.sqrt
 import kotlinx.coroutines.flow.stateIn
 import org.json.JSONArray
@@ -69,18 +71,35 @@ class LevelViewModel(app: Application) : AndroidViewModel(app) {
         ).also { last = it }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Tilt())
 
-    /** Passo 1: celular deitado em superfície plana. Devolve mensagem de erro ou null. */
-    fun calFirst(): String? {
-        if (abs(rawZ) < 0.97f) return "Deixe o celular deitado, com a tela para cima, em uma superfície plana."
-        cal1 = rawX to rawY
-        return null
-    }
-
-    /** Passo 2: mesmo lugar, girado 180° no plano. A média das duas leituras é o desvio do sensor. */
-    fun calSecond(): String? {
+    /**
+     * Mede uma posição de calibração (passo 1 ou 2). Espera o sensor assentar, tira a média de ~1 s
+     * e rejeita se o celular estiver torto, virado para baixo ou se mexer. Devolve mensagem de erro ou null.
+     */
+    suspend fun calMeasure(step: Int): String? {
+        val notFlat = "Deixe o celular deitado, com a tela para CIMA, numa superfície plana e firme. Não vire de cabeça para baixo."
+        if (rawZ < 0.999f) return notFlat
+        delay(800)
+        val xs = ArrayList<Float>()
+        val ys = ArrayList<Float>()
+        repeat(30) {
+            if (rawZ < 0.999f) return notFlat
+            xs.add(rawX)
+            ys.add(rawY)
+            delay(30)
+        }
+        val range = max(xs.max() - xs.min(), ys.max() - ys.min())
+        if (range > 0.0015f) return "O celular se mexeu durante a medida. Mantenha bem parado e tente de novo."
+        val mx = xs.average().toFloat()
+        val my = ys.average().toFloat()
+        if (step == 1) {
+            cal1 = mx to my
+            return null
+        }
         val c1 = cal1 ?: return "Refaça a primeira medida."
-        if (abs(rawZ) < 0.97f) return "Deixe o celular deitado, com a tela para cima, em uma superfície plana."
-        val b = ((c1.first + rawX) / 2f) to ((c1.second + rawY) / 2f)
+        val b = ((c1.first + mx) / 2f) to ((c1.second + my) / 2f)
+        if (abs(b.first) > 0.026f || abs(b.second) > 0.026f) {
+            return "O resultado ficou fora do normal. Gire o celular exatamente 180° sobre a mesa, sem tirá-lo do lugar, e refaça."
+        }
         calibration.value = b
         prefs.edit().putFloat("cal_x", b.first).putFloat("cal_y", b.second).apply()
         zero.value = Zero()

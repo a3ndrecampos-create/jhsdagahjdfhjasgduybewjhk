@@ -49,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DateFormat
+import kotlinx.coroutines.launch
 import java.util.Date
 import kotlin.math.abs
 
@@ -99,6 +102,9 @@ fun LevelScreen(
     val leveled = tilt.angle < 0.3f
     var cal by remember { mutableIntStateOf(0) }
     var calError by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val bias by vm.calibration.collectAsStateWithLifecycle()
     val round = when (s.style) {
         Style.AUTO -> tilt.mode == Mode.FLAT
         Style.BAR -> false
@@ -135,31 +141,42 @@ fun LevelScreen(
 
     if (cal > 0) {
         AlertDialog(
-            onDismissRequest = { cal = 0 },
+            onDismissRequest = { if (!busy) cal = 0 },
             title = { Text("Calibrar sensor") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        when (cal) {
-                            1 -> "Passo 1 de 2. Deite o celular, com a tela para cima, numa superfície firme e plana, como uma mesa. Não precisa estar perfeitamente nivelada. Mantenha parado e toque em Medir."
-                            2 -> "Passo 2 de 2. Sem tirar do lugar, gire o celular 180° (de ponta-cabeça) e toque em Medir."
-                            else -> "Pronto. O desvio do sensor foi corrigido e fica salvo no aparelho."
+                        when {
+                            busy -> "Medindo… mantenha o celular bem parado."
+                            cal == 1 -> "Passo 1 de 2. Deite o celular com a tela para CIMA numa superfície firme e plana, como uma mesa. Não precisa estar perfeitamente nivelada. Toque em Medir e não encoste nele por 2 segundos."
+                            cal == 2 -> "Passo 2 de 2. Gire o celular 180° sobre a mesa, como um ponteiro de relógio, sem tirá-lo do lugar e mantendo a tela para CIMA. Toque em Medir."
+                            else -> "Pronto. Desvio do sensor corrigido: X %.2f°, Y %.2f°. Fica salvo no aparelho."
+                                .format(Math.toDegrees(Math.asin(bias.first.toDouble())), Math.toDegrees(Math.asin(bias.second.toDouble())))
                         },
                     )
                     calError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (cal == 1) TextButton({ vm.calReset(); cal = 0 }) { Text("Restaurar padrão de fábrica") }
+                    if (cal == 1 && !busy) TextButton({ vm.calReset(); cal = 0 }) { Text("Restaurar padrão de fábrica") }
                 }
             },
             confirmButton = {
-                TextButton({
-                    when (cal) {
-                        1 -> vm.calFirst().also { calError = it; if (it == null) cal = 2 }
-                        2 -> vm.calSecond().also { calError = it; if (it == null) cal = 3 }
-                        else -> { cal = 0 }
-                    }
-                }) { Text(if (cal == 3) "Ok" else "Medir") }
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        if (cal == 3) {
+                            cal = 0
+                        } else {
+                            scope.launch {
+                                busy = true
+                                val err = vm.calMeasure(cal)
+                                busy = false
+                                calError = err
+                                if (err == null) cal += 1
+                            }
+                        }
+                    },
+                ) { Text(if (busy) "Medindo…" else if (cal == 3) "Ok" else "Medir") }
             },
-            dismissButton = { if (cal < 3) TextButton({ cal = 0 }) { Text("Cancelar") } },
+            dismissButton = { if (cal < 3 && !busy) TextButton({ cal = 0 }) { Text("Cancelar") } },
         )
     }
 }
