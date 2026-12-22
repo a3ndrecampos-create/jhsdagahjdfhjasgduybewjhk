@@ -8,14 +8,15 @@ val keystorePath: String? = System.getenv("KEYSTORE_FILE")
 
 android {
     namespace = "com.prumo.nivel"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.prumo.nivel"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        targetSdk = 36
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = build * 10 + (System.getenv("GITHUB_RUN_ATTEMPT")?.toIntOrNull() ?: 1)
+        versionName = "1.0.$build"
     }
 
     signingConfigs {
@@ -45,6 +46,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

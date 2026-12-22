@@ -47,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -241,20 +242,32 @@ fun CameraScreen(tilt: Tilt) {
         }
         return
     }
+    val camera = remember { ProcessCameraProvider.getInstance(ctx) }
+    val preview = remember { Preview.Builder().build() }
+    var closed by remember { mutableStateOf(false) }
+    // Desliga a câmera ao sair da aba.
+    DisposableEffect(Unit) {
+        closed = false
+        onDispose {
+            closed = true
+            camera.addListener({ runCatching { camera.get().unbind(preview) } }, ContextCompat.getMainExecutor(ctx))
+        }
+    }
+    val standing = tilt.mode == Mode.EDGE
     val ok = LocalExtra.current.ok
     val accent = MaterialTheme.colorScheme.primary
     val roll = if (tilt.mode == Mode.EDGE) tilt.x else 0f
-    val aligned = abs(roll) < 0.5f
+    val aligned = standing && abs(roll) < 0.5f
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { c ->
                 PreviewView(c).also { pv ->
-                    val future = ProcessCameraProvider.getInstance(c)
-                    future.addListener({
+                    camera.addListener({
                         runCatching {
-                            val provider = future.get()
-                            val preview = Preview.Builder().build().also { it.surfaceProvider = pv.surfaceProvider }
+                            if (closed) return@runCatching
+                            val provider = camera.get()
+                            preview.surfaceProvider = pv.surfaceProvider
                             provider.unbindAll()
                             provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
                         }
@@ -272,7 +285,7 @@ fun CameraScreen(tilt: Tilt) {
             }
         }
         Text(
-            "${sgn(roll)}°",
+            if (standing) "${sgn(roll)}°" else "Coloque o celular de pé",
             color = Color.White,
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.align(Alignment.TopStart).padding(24.dp),
@@ -286,8 +299,9 @@ fun RulerScreen(vm: LevelViewModel, s: Settings, landscape: Boolean) {
     val measurer = rememberTextMeasurer()
     val ink = MaterialTheme.colorScheme.onBackground
     val accent = MaterialTheme.colorScheme.primary
-    val pxPerMm = dm.ydpi / 25.4f * s.calib
-    val pxPerIn = dm.ydpi * s.calib
+    val dpi = if (landscape) dm.xdpi else dm.ydpi
+    val pxPerMm = dpi / 25.4f * s.calib
+    val pxPerIn = dpi * s.calib
     val label = TextStyle(color = ink, fontSize = 14.sp)
 
     val ruler: @Composable (Modifier) -> Unit = { mod ->
@@ -346,6 +360,16 @@ fun RulerScreen(vm: LevelViewModel, s: Settings, landscape: Boolean) {
 @Composable
 fun HistoryScreen(vm: LevelViewModel, entries: List<Entry>) {
     val ctx = LocalContext.current
+    var toDelete by remember { mutableStateOf<Entry?>(null) }
+    toDelete?.let { e ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text("Excluir medida?") },
+            text = { Text("${e.name}: ${e.value}") },
+            confirmButton = { TextButton({ vm.removeEntry(e.id); toDelete = null }) { Text("Excluir") } },
+            dismissButton = { TextButton({ toDelete = null }) { Text("Cancelar") } },
+        )
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp)) {
         TitleRow("Histórico")
         if (entries.isEmpty()) {
@@ -366,7 +390,7 @@ fun HistoryScreen(vm: LevelViewModel, entries: List<Entry>) {
                         trailingContent = {
                             Row {
                                 IconButton({ share(ctx, "${e.name}: ${e.value}") }) { Icon(Icons.Rounded.Share, "Compartilhar") }
-                                IconButton({ vm.removeEntry(e.id) }) { Icon(Icons.Rounded.Delete, "Excluir") }
+                                IconButton({ toDelete = e }) { Icon(Icons.Rounded.Delete, "Excluir") }
                             }
                         },
                     )
