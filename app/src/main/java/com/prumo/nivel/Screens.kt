@@ -122,8 +122,8 @@ fun LevelScreen(
                 leveled,
             )
             Text(
-                if (tilt.mode == Mode.FLAT) "Deitado   X %+.1f°   Y %+.1f°".format(tilt.x, tilt.y)
-                else "De pé   Lateral %+.1f°   Parede %+.1f°".format(tilt.x, tilt.z),
+                if (tilt.mode == Mode.FLAT) "Deitado   X ${sgn(tilt.x)}°   Y ${sgn(tilt.y)}°"
+                else "De pé   Lateral ${sgn(tilt.x)}°   Parede ${sgn(tilt.z)}°",
                 color = ink.copy(alpha = 0.6f),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             )
@@ -235,10 +235,12 @@ fun CameraScreen(tilt: Tilt) {
                 PreviewView(c).also { pv ->
                     val future = ProcessCameraProvider.getInstance(c)
                     future.addListener({
-                        val provider = future.get()
-                        val preview = Preview.Builder().build().also { it.surfaceProvider = pv.surfaceProvider }
-                        provider.unbindAll()
-                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                        runCatching {
+                            val provider = future.get()
+                            val preview = Preview.Builder().build().also { it.surfaceProvider = pv.surfaceProvider }
+                            provider.unbindAll()
+                            provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                        }
                     }, ContextCompat.getMainExecutor(c))
                 }
             },
@@ -253,7 +255,7 @@ fun CameraScreen(tilt: Tilt) {
             }
         }
         Text(
-            "%+.1f°".format(roll),
+            "${sgn(roll)}°",
             color = Color.White,
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.align(Alignment.TopStart).padding(24.dp),

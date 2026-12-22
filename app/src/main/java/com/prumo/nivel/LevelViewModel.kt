@@ -2,6 +2,8 @@ package com.prumo.nivel
 
 import android.app.Application
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +35,9 @@ class LevelViewModel(app: Application) : AndroidViewModel(app) {
     private var rawZ = 1f
     private var cal1: Pair<Float, Float>? = null
 
+    val hasSensor = (app.getSystemService(Context.SENSOR_SERVICE) as SensorManager)
+        .getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
+
     val zero = MutableStateFlow(Zero())
     val locked = MutableStateFlow(false)
     val settings = MutableStateFlow(loadSettings())
@@ -57,10 +62,11 @@ class LevelViewModel(app: Application) : AndroidViewModel(app) {
         locked,
     ) { t, z, lock ->
         if (lock) last
-        else (
+        else stabilize(
+            last,
             if (t.mode == Mode.FLAT) t.copy(x = t.x - z.fx, y = t.y - z.fy)
-            else t.copy(x = t.x - z.ex, z = t.z - z.ez)
-            ).also { last = it }
+            else t.copy(x = t.x - z.ex, z = t.z - z.ez),
+        ).also { last = it }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Tilt())
 
     /** Passo 1: celular deitado em superfície plana. Devolve mensagem de erro ou null. */
@@ -87,6 +93,13 @@ class LevelViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putFloat("cal_x", 0f).putFloat("cal_y", 0f).apply()
         zero.value = Zero()
     }
+
+    /** Zona morta de 0,07°: o número só muda quando a variação é real, não ruído do sensor. */
+    private fun stabilize(prev: Tilt, t: Tilt): Tilt =
+        if (prev.mode != t.mode) t
+        else t.copy(x = hold(prev.x, t.x), y = hold(prev.y, t.y), z = hold(prev.z, t.z))
+
+    private fun hold(p: Float, n: Float) = if (abs(n - p) < 0.07f) p else n
 
     fun toggleLock() { locked.value = !locked.value }
 

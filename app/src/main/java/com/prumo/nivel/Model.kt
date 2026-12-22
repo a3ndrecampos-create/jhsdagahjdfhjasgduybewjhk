@@ -83,3 +83,6 @@ fun angleText(deg: Float, u: AngleUnit): String {
     val (n, s) = angleParts(deg, u)
     return if (u == AngleUnit.DEG || u == AngleUnit.PCT) "$n$s" else "$n $s"
 }
+
+/** Valor com sinal, sem "-0,0" piscando perto do zero. */
+fun sgn(v: Float): String = if (abs(v) < 0.05f) "0.0" else "%+.1f".format(v)

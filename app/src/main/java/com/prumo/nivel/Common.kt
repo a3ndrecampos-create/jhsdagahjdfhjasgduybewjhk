@@ -1,5 +1,7 @@
 package com.prumo.nivel
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +70,7 @@ fun Frame(
                 )
                 dock()
             }
-            Box(Modifier.weight(0.58f).fillMaxHeight(), contentAlignment = Alignment.Center, content = main)
+            Panel(Modifier.weight(0.58f).fillMaxHeight(), main)
         }
     } else {
         Column(
@@ -76,10 +79,22 @@ fun Frame(
         ) {
             TitleRow(title, toggles)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), content = info)
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center, content = main)
+            Panel(Modifier.weight(1f).fillMaxWidth(), main)
             dock()
         }
     }
+}
+
+/** "Janela" do instrumento: dá base e contraste ao tubo. */
+@Composable
+private fun Panel(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(28.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f))
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
 }
 
 @Composable
@@ -137,7 +152,7 @@ fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T)
                 Modifier.weight(1f).clip(RoundedCornerShape(50))
                     .background(if (sel) cs.primary else Color.Transparent)
                     .clickable { onSelect(o) }
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -156,7 +171,7 @@ fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T)
 fun IconToggle(icon: ImageVector, on: Boolean, description: String, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(
-        Modifier.size(40.dp).clip(CircleShape)
+        Modifier.size(48.dp).clip(CircleShape)
             .background(if (on) cs.primary.copy(alpha = 0.16f) else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -191,8 +206,9 @@ fun Dock(content: @Composable RowScope.() -> Unit) {
 
 /** Tubo horizontal de vidro com moldura metálica, como um nível de pedreiro. */
 @Composable
-fun BarVial(dev: Float, leveled: Boolean, modifier: Modifier = Modifier) {
+fun BarVial(devRaw: Float, leveled: Boolean, modifier: Modifier = Modifier) {
     val ex = LocalExtra.current
+    val dev by animateFloatAsState(devRaw, spring(0.8f, 300f), label = "bar")
     Canvas(modifier.fillMaxWidth().height(132.dp)) {
         val w = size.width
         val h = size.height
@@ -241,8 +257,10 @@ fun BarVial(dev: Float, leveled: Boolean, modifier: Modifier = Modifier) {
 
 /** Tubo circular para mesas, pisos e bancadas; também mostra a prumada quando o celular está de pé. */
 @Composable
-fun RoundVial(bx: Float, by: Float, leveled: Boolean, modifier: Modifier = Modifier) {
+fun RoundVial(bxRaw: Float, byRaw: Float, leveled: Boolean, modifier: Modifier = Modifier) {
     val ex = LocalExtra.current
+    val px by animateFloatAsState(bxRaw, spring(0.8f, 300f), label = "rx")
+    val py by animateFloatAsState(byRaw, spring(0.8f, 300f), label = "ry")
     Canvas(modifier.fillMaxSize().padding(8.dp)) {
         val c = center
         val r = size.minDimension / 2
@@ -257,7 +275,7 @@ fun RoundVial(bx: Float, by: Float, leveled: Boolean, modifier: Modifier = Modif
         drawLine(ex.edge.copy(alpha = 0.3f), Offset(c.x - ri, c.y), Offset(c.x + ri, c.y), 1.dp.toPx())
         drawLine(ex.edge.copy(alpha = 0.3f), Offset(c.x, c.y - ri), Offset(c.x, c.y + ri), 1.dp.toPx())
         drawCircle(mark, ri * 0.19f, c, style = Stroke(2.5.dp.toPx()))
-        var v = Offset(bx / 8f, -by / 8f)
+        var v = Offset(px / 8f, -py / 8f)
         if (v.getDistance() > 1f) v = v / v.getDistance()
         val br = ri * 0.19f
         val p = c + v * (ri - br * 1.3f)
@@ -274,8 +292,9 @@ fun RoundVial(bx: Float, by: Float, leveled: Boolean, modifier: Modifier = Modif
 
 /** Transferidor com marcas a cada 5°, braço medido e braço alvo tracejado. */
 @Composable
-fun AngleDial(deg: Float, target: Float?, leveled: Boolean, modifier: Modifier = Modifier) {
+fun AngleDial(degRaw: Float, target: Float?, leveled: Boolean, modifier: Modifier = Modifier) {
     val ex = LocalExtra.current
+    val deg by animateFloatAsState(degRaw, spring(0.85f, 350f), label = "dial")
     val ink = MaterialTheme.colorScheme.onBackground
     val accent = MaterialTheme.colorScheme.primary
     Canvas(modifier.fillMaxSize()) {

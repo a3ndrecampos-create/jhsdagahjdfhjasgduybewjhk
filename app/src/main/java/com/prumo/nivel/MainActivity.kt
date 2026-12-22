@@ -2,9 +2,12 @@ package com.prumo.nivel
 
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,6 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -148,13 +157,29 @@ fun PrumoApp(vm: LevelViewModel = viewModel()) {
         else -> null
     }
     val onGoal = goal != null && abs(tilt.angle - goal) < 0.3f
+    var lastFire by remember { mutableLongStateOf(0L) }
+    // Só avisa se ficar no alvo por meio segundo, e no máximo a cada 2 s (sem "metralhadora" de bipes).
     LaunchedEffect(onGoal, screen) {
-        if (onGoal && !locked) feedback.fire(s.sound, s.vibrate)
+        if (onGoal && !locked) {
+            delay(500)
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastFire > 2000) {
+                lastFire = now
+                feedback.fire(s.sound, s.vibrate)
+            }
+        }
     }
+    val glow by animateFloatAsState(if (onGoal) 1f else 0f, tween(500), label = "glow")
+    val okColor = LocalExtra.current.ok
+    val bg = MaterialTheme.colorScheme.background
 
     val save: (String) -> Unit = { value -> name = ""; pending = value }
     val content: @Composable () -> Unit = {
-        when (Screen.entries[screen]) {
+        if (!vm.hasSensor && screen <= 1) {
+            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text("Este aparelho não tem acelerômetro, então não consegue medir inclinação.")
+            }
+        } else when (Screen.entries[screen]) {
             Screen.LEVEL -> LevelScreen(vm, tilt, s, locked, zeroed, landscape, save)
             Screen.ANGLE -> AngleScreen(vm, tilt, s, locked, zeroed, landscape, save)
             Screen.CAMERA -> CameraScreen(tilt)
@@ -163,7 +188,20 @@ fun PrumoApp(vm: LevelViewModel = viewModel()) {
         }
     }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Box(
+        Modifier.fillMaxSize().background(bg).drawBehind {
+            if (glow > 0f) {
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(okColor.copy(alpha = 0.20f * glow), Color.Transparent),
+                        center = Offset(size.width / 2, size.height * 0.45f),
+                        radius = size.maxDimension * 0.6f,
+                    ),
+                )
+            }
+        },
+    ) {
+    Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
         if (landscape) {
             Row(Modifier.fillMaxSize()) {
                 SideNav(screen) { screen = it }
@@ -181,6 +219,7 @@ fun PrumoApp(vm: LevelViewModel = viewModel()) {
                 BottomNav(screen) { screen = it }
             }
         }
+    }
     }
 
     pending?.let { value ->
